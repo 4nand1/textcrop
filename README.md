@@ -45,4 +45,11 @@ Early version. Recognition is covered by `TextCrop --selftest` (English, Europea
 
 **⇧⌘2** дараад дэлгэцийн хэсгийг зурж сонгоход текст нь clipboard-д орно. Монгол хэлэнд: `brew install tesseract tesseract-lang`, дараа нь цэснээс *Mongolian (Tesseract)* сонгоно.
 
+## More small Mac tools
+
+- [Mixi](https://github.com/4nand1/mixi): per-app volume
+- [Shahagch](https://github.com/4nand1/shahagch): shrink files to fit an upload limit
+- [Usgeer](https://github.com/4nand1/usgeer): Mongolian amount in words
+- [Bileg](https://github.com/4nand1/bileg): Mongolian lunar calendar
+
 MIT
