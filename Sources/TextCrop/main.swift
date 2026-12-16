@@ -27,6 +27,9 @@ func selftest() {
     expect("The quick brown fox, 1234567890", "auto")
     expect("Xin chào, Straße, façade", "auto")
     expect("Привет, как дела?", "ru-RU")
+    expect("Привет, как дела? Сегодня хорошая погода.", "auto")
+    expect("今日はとても良い天気ですね。", "auto")
+    expect("今天天气很好，我们去公园吧。", "auto")
     expect("안녕하세요 반갑습니다", "ko-KR")
     if Engine.tesseractLanguages().contains("mon") {
         expect("Өнөөдөр Үүрээр Өвөр Монгол руу явна.", "tess:mon")
