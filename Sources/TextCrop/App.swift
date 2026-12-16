@@ -1,5 +1,10 @@
 import AppKit
 import Carbon.HIToolbox
+import ServiceManagement
+
+private func text(_ mn: String, _ en: String) -> String {
+    Locale.preferredLanguages.first?.hasPrefix("mn") == true ? mn : en
+}
 
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -35,10 +40,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         extra = Engine.tesseractLanguages()
-        menu.addItem(withTitle: "Capture Text   ⇧⌘2", action: #selector(capture), keyEquivalent: "").target = self
+        menu.addItem(withTitle: text("Дэлгэцээс текст авах   ⇧⌘2", "Capture Text   ⇧⌘2"), action: #selector(capture), keyEquivalent: "").target = self
         if !last.isEmpty {
             let preview = last.replacingOccurrences(of: "\n", with: " ").prefix(40)
-            menu.addItem(withTitle: "Copy again: \(preview)", action: #selector(copyLast), keyEquivalent: "").target = self
+            menu.addItem(withTitle: text("Дахин хуулах", "Copy again") + ": \(preview)", action: #selector(copyLast), keyEquivalent: "").target = self
         }
         let languages = NSMenu()
         func add(_ title: String, _ code: String) {
@@ -48,18 +53,26 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             entry.state = code == language ? .on : .off
         }
         func name(_ code: String) -> String { Locale(identifier: "en").localizedString(forIdentifier: code) ?? code }
-        add("Automatic", "auto")
+        add(text("Автомат", "Automatic"), "auto")
         languages.addItem(.separator())
         Engine.visionLanguages().forEach { add(name($0), $0) }
         languages.addItem(.separator())
         if extra.isEmpty {
-            languages.addItem(withTitle: "More languages (install Tesseract)…", action: #selector(help), keyEquivalent: "").target = self
+            languages.addItem(withTitle: text("Бусад хэл (Tesseract суулгах)…", "More languages (install Tesseract)…"), action: #selector(help), keyEquivalent: "").target = self
         }
         extra.forEach { add("\(name($0)) (Tesseract)", "tess:\($0)") }
-        let parent = menu.addItem(withTitle: "Language", action: nil, keyEquivalent: "")
+        let parent = menu.addItem(withTitle: text("Хэл", "Language"), action: nil, keyEquivalent: "")
         parent.submenu = languages
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit TextCrop", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let login = menu.addItem(withTitle: text("Mac асахад нээх", "Open at login"), action: #selector(toggleLogin), keyEquivalent: "")
+        login.target = self
+        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        menu.addItem(withTitle: text("Гарах", "Quit TextCrop"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    @objc private func toggleLogin() {
+        let service = SMAppService.mainApp
+        try? service.status == .enabled ? service.unregister() : service.register()
     }
 
     @objc private func pick(_ sender: NSMenuItem) { language = sender.representedObject as? String ?? "auto" }
