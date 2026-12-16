@@ -13,7 +13,7 @@ Press **⇧⌘2**, drag a box around anything on screen, and the text is in your
 
 ## Install
 
-Works on Apple silicon and Intel Macs.
+Built for Apple silicon and Intel. Not yet tested on an Intel Mac.
 
 1. Download `TextCrop.zip` from [Releases](../../releases), unzip, move `TextCrop.app` to Applications.
 2. The app is not notarized. After the first launch attempt open **System Settings → Privacy & Security** and click **Open Anyway**.
