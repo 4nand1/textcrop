@@ -1,11 +1,14 @@
 # TextCrop
 
+<img src="icon.png" width="96" alt="TextCrop icon">
+
 Press **⇧⌘2**, drag a box around anything on screen, and the text is in your clipboard. Videos, images, scanned PDFs, apps that don't let you select.
 
 ![sample](sample.png)
 
 → `Өнөөдөр Үүрээр Өвөр Монгол руу явна.`
 
+- Can open at login; Mongolian interface on Mongolian systems
 - Lives in the menu bar. No account, no cloud: recognition runs on your Mac
 - ~30 languages out of the box through Apple Vision (English, Russian, Chinese, Japanese, Korean, Arabic, Thai, Vietnamese and more)
 - 100+ more through optional Tesseract, including **Mongolian**, which Apple Vision cannot read
