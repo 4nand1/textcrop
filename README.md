@@ -1,0 +1,43 @@
+# TextCrop
+
+Press **⇧⌘2**, drag a box around anything on screen, and the text is in your clipboard. Videos, images, scanned PDFs, apps that don't let you select.
+
+![sample](sample.png)
+
+→ `Өнөөдөр Үүрээр Өвөр Монгол руу явна.`
+
+- Lives in the menu bar. No account, no cloud: recognition runs on your Mac
+- ~30 languages out of the box through Apple Vision (English, Russian, Chinese, Japanese, Korean, Arabic, Thai, Vietnamese and more)
+- 100+ more through optional Tesseract, including **Mongolian**, which Apple Vision cannot read
+- macOS 13+
+
+## Install
+
+1. Download `TextCrop.zip` from [Releases](../../releases), unzip, move `TextCrop.app` to Applications.
+2. The app is not notarized. After the first launch attempt open **System Settings → Privacy & Security** and click **Open Anyway**.
+3. The first capture asks for **Screen Recording** permission. Allow it and reopen the app.
+
+Or build it yourself: `./build.sh`
+
+## More languages
+
+```bash
+brew install tesseract tesseract-lang
+```
+
+Then pick the language marked *(Tesseract)* in the menu.
+
+## Tips
+
+- If **Automatic** gets a non-Latin script wrong, pick that language in the menu. Images that mix several scripts work best one script at a time.
+- Press Escape to cancel a capture.
+
+## Status
+
+Early version. Recognition is covered by `TextCrop --selftest` (English, European, Russian, Korean, Mongolian). The hotkey, the crosshair capture and the menu have not been tested by hand yet.
+
+## Монголоор
+
+**⇧⌘2** дараад дэлгэцийн хэсгийг зурж сонгоход текст нь clipboard-д орно. Монгол хэлэнд: `brew install tesseract tesseract-lang`, дараа нь цэснээс *Mongolian (Tesseract)* сонгоно.
+
+MIT

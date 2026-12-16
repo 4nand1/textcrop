@@ -1,0 +1,119 @@
+import AppKit
+import Carbon.HIToolbox
+
+final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private var hotKey: EventHotKeyRef?
+    private var busy = false
+    private var last = ""
+
+    private var language: String {
+        get { UserDefaults.standard.string(forKey: "language") ?? defaultLanguage }
+        set { UserDefaults.standard.set(newValue, forKey: "language") }
+    }
+
+    /// Vision cannot read Mongolian, so Mongolian systems start on Tesseract when it is there.
+    private var defaultLanguage: String {
+        Locale.preferredLanguages.first?.hasPrefix("mn") == true
+            && Engine.tesseractLanguages().contains("mon") ? "tess:mon" : "auto"
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        setIcon("text.viewfinder")
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        registerHotKey()
+    }
+
+    private func setIcon(_ symbol: String) {
+        item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "TextCrop")
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        menu.addItem(withTitle: "Capture Text   ⇧⌘2", action: #selector(capture), keyEquivalent: "").target = self
+        if !last.isEmpty {
+            let preview = last.replacingOccurrences(of: "\n", with: " ").prefix(40)
+            menu.addItem(withTitle: "Copy again: \(preview)", action: #selector(copyLast), keyEquivalent: "").target = self
+        }
+        let languages = NSMenu()
+        func add(_ title: String, _ code: String) {
+            let entry = languages.addItem(withTitle: title, action: #selector(pick), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = code
+            entry.state = code == language ? .on : .off
+        }
+        func name(_ code: String) -> String { Locale(identifier: "en").localizedString(forIdentifier: code) ?? code }
+        add("Automatic", "auto")
+        languages.addItem(.separator())
+        Engine.visionLanguages().forEach { add(name($0), $0) }
+        languages.addItem(.separator())
+        let extra = Engine.tesseractLanguages()
+        if extra.isEmpty {
+            languages.addItem(withTitle: "More languages (install Tesseract)…", action: #selector(help), keyEquivalent: "").target = self
+        }
+        extra.forEach { add("\(name($0)) (Tesseract)", "tess:\($0)") }
+        let parent = menu.addItem(withTitle: "Language", action: nil, keyEquivalent: "")
+        parent.submenu = languages
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit TextCrop", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    @objc private func pick(_ sender: NSMenuItem) { language = sender.representedObject as? String ?? "auto" }
+
+    @objc private func help() {
+        NSWorkspace.shared.open(URL(string: "https://github.com/4nand1/textcrop#more-languages")!)
+    }
+
+    @objc private func copyLast() { copy(last) }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    @objc func capture() {
+        guard !busy else { return }
+        guard CGPreflightScreenCaptureAccess() else { CGRequestScreenCaptureAccess(); return }
+        busy = true
+        let language = language
+        DispatchQueue.global(qos: .userInitiated).async {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("textcrop-\(UUID().uuidString).png")
+            defer { try? FileManager.default.removeItem(at: file) }
+            let shot = Process()
+            shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            shot.arguments = ["-i", "-x", file.path] // interactive crosshair, silent
+            try? shot.run()
+            shot.waitUntilExit()
+            // No file means the user pressed Escape.
+            let text = FileManager.default.fileExists(atPath: file.path)
+                ? Result { try Engine.recognize(file, language: language) } : nil
+            DispatchQueue.main.async { self.finish(text) }
+        }
+    }
+
+    private func finish(_ result: Result<String, Error>?) {
+        busy = false
+        guard let result else { return }
+        var found = false
+        if case .success(let text) = result, !text.isEmpty {
+            last = text
+            copy(text)
+            found = true
+        }
+        setIcon(found ? "checkmark.circle.fill" : "xmark.circle")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.setIcon("text.viewfinder") }
+    }
+
+    /// Carbon hot keys work without the Accessibility permission.
+    private func registerHotKey() {
+        var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+            (NSApp.delegate as? App)?.capture()
+            return noErr
+        }, 1, &event, nil, nil)
+        let id = EventHotKeyID(signature: OSType(0x54435250), id: 1)
+        RegisterEventHotKey(UInt32(kVK_ANSI_2), UInt32(cmdKey | shiftKey), id, GetApplicationEventTarget(), 0, &hotKey)
+    }
+}
