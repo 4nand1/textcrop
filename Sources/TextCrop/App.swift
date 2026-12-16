@@ -6,6 +6,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var hotKey: EventHotKeyRef?
     private var busy = false
     private var last = ""
+    /// Asking Tesseract means starting a process, so ask once per menu opening, not once per menu row.
+    private var extra = Engine.tesseractLanguages()
 
     private var language: String {
         get { UserDefaults.standard.string(forKey: "language") ?? defaultLanguage }
@@ -15,7 +17,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Vision cannot read Mongolian, so Mongolian systems start on Tesseract when it is there.
     private var defaultLanguage: String {
         Locale.preferredLanguages.first?.hasPrefix("mn") == true
-            && Engine.tesseractLanguages().contains("mon") ? "tess:mon" : "auto"
+            && extra.contains("mon") ? "tess:mon" : "auto"
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -32,6 +34,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        extra = Engine.tesseractLanguages()
         menu.addItem(withTitle: "Capture Text   ⇧⌘2", action: #selector(capture), keyEquivalent: "").target = self
         if !last.isEmpty {
             let preview = last.replacingOccurrences(of: "\n", with: " ").prefix(40)
@@ -49,7 +52,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         languages.addItem(.separator())
         Engine.visionLanguages().forEach { add(name($0), $0) }
         languages.addItem(.separator())
-        let extra = Engine.tesseractLanguages()
         if extra.isEmpty {
             languages.addItem(withTitle: "More languages (install Tesseract)…", action: #selector(help), keyEquivalent: "").target = self
         }
@@ -75,7 +77,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func capture() {
         guard !busy else { return }
-        guard CGPreflightScreenCaptureAccess() else { CGRequestScreenCaptureAccess(); return }
+        guard CGPreflightScreenCaptureAccess() else { askForScreenAccess(); return }
         busy = true
         let language = language
         DispatchQueue.global(qos: .userInitiated).async {
@@ -104,6 +106,20 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         setIcon(found ? "checkmark.circle.fill" : "xmark.circle")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.setIcon("text.viewfinder") }
+    }
+
+    /// Without this the shortcut would seem to do nothing after a denied permission.
+    private func askForScreenAccess() {
+        if CGRequestScreenCaptureAccess() { return }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "TextCrop needs Screen Recording permission"
+        alert.informativeText = "Allow TextCrop in System Settings → Privacy & Security → Screen Recording, then reopen it."
+        alert.addButton(withTitle: "Open Settings")
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+        }
     }
 
     /// Carbon hot keys work without the Accessibility permission.
