@@ -1,4 +1,6 @@
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 import Vision
 
 /// Vision covers ~30 languages with no setup. Anything else (Mongolian, Hindi, Georgian...) goes through
@@ -9,9 +11,37 @@ enum Engine {
 
     /// "auto", a Vision code such as "ru-RU", or "tess:mon".
     static func recognize(_ image: URL, language: String) throws -> String {
-        language.hasPrefix("tess:")
-            ? try runTesseract([image.path, "-", "-l", withEnglish(String(language.dropFirst(5)))])
-            : try vision(image, language: language)
+        // A QR code or barcode in the crop wins: its contents are what the user wants.
+        let codes = barcodes(image)
+        if !codes.isEmpty { return codes.joined(separator: "\n") }
+        guard language.hasPrefix("tess:") else { return try vision(image, language: language) }
+        let big = enlarged(image)
+        defer { if big != image { try? FileManager.default.removeItem(at: big) } }
+        return try runTesseract([big.path, "-", "-l", withEnglish(String(language.dropFirst(5)))])
+    }
+
+    static func barcodes(_ image: URL) -> [String] {
+        let request = VNDetectBarcodesRequest()
+        try? VNImageRequestHandler(url: image).perform([request])
+        return (request.results ?? []).compactMap { $0.payloadStringValue }
+    }
+
+    /// Tesseract reads small text badly; a crop under 300 pixels tall is tripled first.
+    static func enlarged(_ image: URL) -> URL {
+        guard let source = CGImageSourceCreateWithURL(image as CFURL, nil),
+              let picture = CGImageSourceCreateImageAtIndex(source, 0, nil), picture.height < 300 else { return image }
+        let width = picture.width * 3, height = picture.height * 3
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return image }
+        context.interpolationQuality = .high
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let target = FileManager.default.temporaryDirectory.appendingPathComponent("textcrop-\(UUID().uuidString).png")
+        guard let result = context.makeImage(),
+              let destination = CGImageDestinationCreateWithURL(target as CFURL, UTType.png.identifier as CFString, 1, nil)
+        else { return image }
+        CGImageDestinationAddImage(destination, result, nil)
+        return CGImageDestinationFinalize(destination) ? target : image
     }
 
     static func withEnglish(_ code: String) -> String { code == "eng" ? code : code + "+eng" }
