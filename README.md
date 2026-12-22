@@ -49,3 +49,7 @@ Early version. Recognition is covered by `TextCrop --selftest` (English, Europea
 - [Mongolian Lunar Calendar](https://github.com/4nand1/mongolian-lunar-calendar): Bileg, the Mongolian lunar calendar
 
 MIT
+
+## Design
+
+The rules shared by all these tools: [DESIGN.md](DESIGN.md).
