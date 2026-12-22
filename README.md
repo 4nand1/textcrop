@@ -53,3 +53,7 @@ Early version. Recognition is covered by `TextCrop --selftest` (English, Europea
 - [Bileg](https://github.com/4nand1/bileg): Mongolian lunar calendar
 
 MIT
+
+## Design
+
+The rules shared by all these tools: [DESIGN.md](DESIGN.md).
