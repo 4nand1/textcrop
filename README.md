@@ -12,6 +12,8 @@ Press **⇧⌘2**, drag a box around anything on screen, and the text is in your
 - Lives in the menu bar. No account, no cloud: recognition runs on your Mac
 - ~30 languages out of the box through Apple Vision (English, Russian, Chinese, Japanese, Korean, Arabic, Thai, Vietnamese and more)
 - 100+ more through optional Tesseract, including **Mongolian**, which Apple Vision cannot read
+- With Tesseract installed, **Automatic** recognises Mongolian by itself, keeps the English words in it, and reads dark menus, coloured buttons and tables
+- Shows what it copied next to the pointer
 - macOS 13+
 
 ## Install
@@ -30,16 +32,16 @@ Or build it yourself: `./build.sh`
 brew install tesseract tesseract-lang
 ```
 
-Then pick the language marked *(Tesseract)* in the menu.
+Reopen TextCrop. Mongolian then works in **Automatic**; for the others pick the language marked *(Tesseract)* in the menu.
 
 ## Tips
 
-- If **Automatic** gets a non-Latin script wrong, pick that language in the menu. Images that mix several scripts work best one script at a time.
+- If **Automatic** gets a non-Latin script wrong, pick that language in the menu.
 - Press Escape to cancel a capture.
 
 ## Status
 
-Early version. Recognition is covered by `TextCrop --selftest` (English, European, Russian, Korean, Mongolian). The hotkey, the crosshair capture and the menu have not been tested by hand yet.
+Early version. Recognition is covered by `TextCrop --selftest` (English, European, Russian, Korean, Mongolian) on drawn text, not on real screenshots. The hotkey, the crosshair capture, the menu and the note next to the pointer have not been tested by hand yet.
 
 ## More small Mac tools
 

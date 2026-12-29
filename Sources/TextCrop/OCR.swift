@@ -14,11 +14,112 @@ enum Engine {
         // A QR code or barcode in the crop wins: its contents are what the user wants.
         let codes = barcodes(image)
         if !codes.isEmpty { return codes.joined(separator: "\n") }
-        guard language.hasPrefix("tess:") else { return try vision(image, language: language) }
-        let clean = prepared(image)
+        if language == "tess:mon" { return try mongolian(image, seen: (try? lines(image, language: "auto")) ?? []) }
+        if language == "auto" {
+            let lines = try lines(image, language: language), seen = joined(lines)
+            // Vision has no Mongolian and writes ө as е, ү as у, so Cyrillic gets a second look.
+            guard hasMongolian, hasCyrillic(seen), let read = try? mongolian(image, seen: lines),
+                  isMongolian(read) else { return seen }
+            return read
+        }
+        guard language.hasPrefix("tess:") else { return joined(try lines(image, language: language)) }
+        return try tesseract(image, String(language.dropFirst(5)), prepared)
+    }
+
+    private static let hasMongolian = tesseractLanguages().contains("mon")
+
+    static func hasCyrillic(_ text: String) -> Bool { text.range(of: "[а-яёөү]", options: .regularExpression) != nil }
+
+    /// ө, ү or a common word that Russian and its neighbours do not have.
+    static func isMongolian(_ text: String) -> Bool {
+        text.range(of: "[өү]|\\b(нь|байна|дээр|энэ|гэж|болон|шинэ)\\b", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Tesseract knows ө and ү but garbles English words; Vision is the other way round. Take the best of both.
+    static func mongolian(_ image: URL, seen: [Line]) throws -> String {
+        let text = try tesseract(image, "mon") { blackOnWhite($0, seen.map(\.box)) ?? prepared($0) }
+        // Vision may put a space before an ending: "Zoom -ээр".
+        let other = joined(byRow(seen)).replacingOccurrences(of: "(?<=[A-Za-z]) -(?=[а-яөү])", with: "-", options: .regularExpression)
+        return fixShortWords(merge(text, latinFrom: other))
+    }
+
+    /// `text` with its words replaced by the English ones that stand at the same place in `other`.
+    static func merge(_ text: String, latinFrom other: String) -> String {
+        let lines = text.components(separatedBy: "\n").map { $0.split(separator: " ").map(String.init) }
+        var words = lines.flatMap { $0 }
+        let others = other.split(whereSeparator: \.isWhitespace).map(String.init)
+        // Cheapest alignment of the two word lists. A pair costs up to 1, a word without a partner 0.6.
+        // ponytail: compares every pair of words, limit it to nearby ones if whole pages get slow.
+        let left = words.map(folded), right = others.map(folded)
+        var cost = [(0...others.count).map { Double($0) * 0.6 }]
+        for i in words.indices {
+            var row = [Double(i + 1) * 0.6]
+            for j in others.indices {
+                row.append(min(cost[i][j] + difference(left[i], right[j]), cost[i][j + 1] + 0.6, row[j] + 0.6))
+            }
+            cost.append(row)
+        }
+        var i = words.count, j = others.count, partner = [Int: Int]()
+        while i > 0, j > 0 {
+            if cost[i][j] == cost[i - 1][j] + 0.6 { i -= 1; continue }
+            if cost[i][j] == cost[i][j - 1] + 0.6 { j -= 1; continue }
+            i -= 1; j -= 1
+            partner[i] = j
+        }
+        for (i, j) in partner where isEnglish(others[j]) || isAmount(others[j]) {
+            // One word that Tesseract cut in two: "25 000T", "You Tube". The other half goes.
+            for half in [i - 1, i + 1] where words.indices.contains(half) && partner[half] == nil {
+                let both = half < i ? left[half] + left[i] : left[i] + left[half]
+                if difference(both, right[j]) < difference(left[i], right[j]) { words[half] = "" }
+            }
+            words[i] = others[j]
+        }
+        var rest = words[...]
+        return lines.map { line in
+            defer { rest = rest.dropFirst(line.count) }
+            return rest.prefix(line.count).filter { !$0.isEmpty }.joined(separator: " ")
+        }.joined(separator: "\n")
+    }
+
+    /// Three Latin letters or more, at least one of which has no Cyrillic twin.
+    static func isEnglish(_ word: String) -> Bool {
+        let latin = word.filter { $0.isASCII && $0.isLetter }
+        return latin.count >= 3 && latin.contains { !"aceopxybABCEHKMOPTXY".contains($0) }
+    }
+
+    /// 25,000 with or without a currency sign.
+    static func isAmount(_ word: String) -> Bool {
+        word.range(of: "^\\d{1,3}(,\\d{3})+", options: .regularExpression) != nil
+    }
+
+    /// Lower case, with letters that look alike made equal.
+    static func folded(_ word: String) -> [Unicode.Scalar] {
+        let twins: [Unicode.Scalar: Unicode.Scalar] = [
+            "a": "а", "c": "с", "e": "е", "o": "о", "p": "р", "x": "х", "y": "у", "h": "н", "k": "к", "m": "м",
+            "t": "т", "b": "в", "ө": "е", "ү": "у",
+        ]
+        return word.lowercased().unicodeScalars.map { twins[$0] ?? $0 }
+    }
+
+    /// Share of letters to change (0...1).
+    static func difference(_ a: [Unicode.Scalar], _ b: [Unicode.Scalar]) -> Double {
+        var row = Array(0...b.count)
+        for i in a.indices {
+            var diagonal = row[0]
+            row[0] = i + 1
+            for j in b.indices {
+                let next = min(row[j + 1] + 1, row[j] + 1, diagonal + (a[i] == b[j] ? 0 : 1))
+                diagonal = row[j + 1]
+                row[j + 1] = next
+            }
+        }
+        return Double(row[b.count]) / Double(max(a.count, b.count, 1))
+    }
+
+    private static func tesseract(_ image: URL, _ code: String, _ clean: (URL) -> URL) throws -> String {
+        let clean = clean(image)
         defer { if clean != image { try? FileManager.default.removeItem(at: clean) } }
-        let text = try runTesseract([clean.path, "-", "-l", withEnglish(String(language.dropFirst(5)))])
-        return language == "tess:mon" ? fixShortWords(text) : text
+        return try runTesseract([clean.path, "-", "-l", withEnglish(code)])
     }
 
     static func barcodes(_ image: URL) -> [String] {
@@ -28,11 +129,11 @@ enum Engine {
     }
 
     /// Tesseract reads small text and light-on-dark text badly: a crop under 300 pixels tall is tripled,
-    /// a dark one is inverted.
+    /// light text is made dark.
     static func prepared(_ image: URL) -> URL {
         guard let source = CGImageSourceCreateWithURL(image as CFURL, nil),
               let picture = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return image }
-        let dark = isDark(picture), scale = picture.height < 300 ? 3 : 1
+        let dark = isLightOnDark(picture), scale = picture.height < 300 ? 3 : 1
         guard dark || scale > 1 else { return image }
         let width = picture.width * scale, height = picture.height * scale
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -46,31 +147,100 @@ enum Engine {
             context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
             context.fill(whole)
         }
+        return save(context) ?? image
+    }
+
+    private static func save(_ context: CGContext) -> URL? {
         let target = FileManager.default.temporaryDirectory.appendingPathComponent("textcrop-\(UUID().uuidString).png")
         guard let result = context.makeImage(),
               let destination = CGImageDestinationCreateWithURL(target as CFURL, UTType.png.identifier as CFString, 1, nil)
-        else { return image }
+        else { return nil }
         CGImageDestinationAddImage(destination, result, nil)
-        return CGImageDestinationFinalize(destination) ? target : image
+        return CGImageDestinationFinalize(destination) ? target : nil
     }
 
-    /// The average brightness, read by shrinking the picture to one gray pixel.
-    static func isDark(_ picture: CGImage) -> Bool {
-        guard let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
+    /// Places that look like text but that Vision did not read, such as a short table heading.
+    private static func missed(by boxes: [CGRect], in context: CGContext) -> [CGRect] {
+        guard let picture = context.makeImage() else { return [] }
+        let request = VNDetectTextRectanglesRequest()
+        try? VNImageRequestHandler(cgImage: picture).perform([request])
+        return (request.results ?? []).map(\.boundingBox).filter { found in
+            !boxes.contains { $0.intersects(found) }
+        }
+    }
+
+    /// Every line in black on a white page, at its own place, whatever colours it had: a menu, a button and
+    /// a chat bubble in one crop would otherwise confuse Tesseract. Nil when there are no lines.
+    static func blackOnWhite(_ image: URL, _ boxes: [CGRect]) -> URL? {
+        guard !boxes.isEmpty, let source = CGImageSourceCreateWithURL(image as CFURL, nil),
+              let picture = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        // Tesseract likes lines about 60 pixels tall.
+        let line = boxes.map(\.height).sorted()[boxes.count / 2] * CGFloat(picture.height)
+        let scale = min(3, max(1, Int((60 / max(line, 1)).rounded())))
+        let width = picture.width * scale, height = picture.height * scale
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                      space: CGColorSpaceCreateDeviceGray(),
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let data = context.data?.bindMemory(to: UInt8.self, capacity: width * height) else { return nil }
+        let whole = CGRect(x: 0, y: 0, width: width, height: height)
+        var page = [UInt8](repeating: 255, count: width * height)
+        for area in (boxes + missed(by: boxes, in: context)).map({ box -> CGRect in
+            let pad = box.height * CGFloat(height) * 0.12
+            return CGRect(x: box.minX * CGFloat(width), y: (1 - box.maxY) * CGFloat(height),
+                          width: box.width * CGFloat(width), height: box.height * CGFloat(height))
+                .insetBy(dx: -pad, dy: -pad).integral.intersection(whole)
+        }) where !area.isEmpty {
+            let rows = Int(area.minY)..<Int(area.maxY), columns = Int(area.minX)..<Int(area.maxX)
+            // The most common gray is the background; the text is at the end the average leans to.
+            var counts = [Int](repeating: 0, count: 256), sum = 0
+            for y in rows { for x in columns {
+                let gray = Int(data[y * width + x])
+                counts[gray] += 1
+                sum += gray
+            } }
+            let background = counts.firstIndex(of: counts.max()!)!
+            let isLight = sum > background * rows.count * columns.count
+            let text = isLight ? counts.lastIndex { $0 > 0 }! : counts.firstIndex { $0 > 0 }!
+            guard text != background else { continue }
+            for y in rows { for x in columns {
+                let level = 255 * (Int(data[y * width + x]) - text) / (background - text)
+                page[y * width + x] = UInt8(max(0, min(255, level)))
+            } }
+        }
+        page.withUnsafeBufferPointer { data.update(from: $0.baseAddress!, count: page.count) }
+        return save(context)
+    }
+
+    /// Whether the text is lighter than what is behind it. The most common gray is the background,
+    /// and the letters pull the average to their side. Works on coloured buttons too.
+    static func isLightOnDark(_ picture: CGImage) -> Bool {
+        let shrink = max(1, max(picture.width, picture.height) / 800)
+        let width = max(1, picture.width / shrink), height = max(1, picture.height / shrink)
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
                                       space: CGColorSpaceCreateDeviceGray(),
                                       bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
-        context.interpolationQuality = .medium
-        context.draw(picture, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        return (context.data?.load(as: UInt8.self) ?? 255) < 128
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let data = context.data else { return false }
+        var counts = [Int](repeating: 0, count: 32), sum = 0
+        for gray in UnsafeRawBufferPointer(start: data, count: width * height) {
+            counts[Int(gray) / 8] += 1
+            sum += Int(gray)
+        }
+        let background = counts.firstIndex(of: counts.max()!)! * 8 + 4
+        return sum / (width * height) > background
     }
 
-    /// Short Mongolian words and endings that Tesseract reads as English letters.
+    /// Short Mongolian words and endings that Tesseract reads as English letters, ъ read as ь, and the tugrik sign.
     /// Only on lines that also have Cyrillic; endings only after a hyphen, so "song.aac" stays.
     static func fixShortWords(_ text: String) -> String {
         let words = [("(?<![A-Za-z/.-])Hb", "нь"), ("(?<![A-Za-z/.-])yy", "уу"), ("(?<![A-Za-z/.-])pyy", "руу"),
-                     ("(?<=-)aap", "аар"), ("(?<=-)ooc", "оос"), ("(?<=-)aac", "аас")]
+                     ("(?<=-)aap", "аар"), ("(?<=-)ooc", "оос"), ("(?<=-)aac", "аас"),
+                     ("(?<=[Оо]б|[Сс]уб)ь(?=ект)", "ъ"), ("(?<=уул|улз|яв)ья", "ъя"),
+                     ("(?<=\\d,\\d{3})[TТFҒ₸]", "₮"), ("(?<=\\d )cap", "сар")]
         return text.components(separatedBy: "\n").map { line in
-            guard line.range(of: "[а-яёөү]", options: .regularExpression) != nil else { return line }
+            guard hasCyrillic(line) else { return line }
             return words.reduce(line) {
                 $0.replacingOccurrences(of: $1.0 + "(?![A-Za-z])", with: $1.1, options: .regularExpression)
             }
@@ -96,7 +266,25 @@ enum Engine {
             .filter { !$0.contains(" ") && !["osd", "snum", "equ"].contains($0) }
     }
 
-    private static func vision(_ image: URL, language: String) throws -> String {
+    /// A line of text that Vision found; the box is in fractions of the picture, from the bottom left.
+    struct Line { let text: String, box: CGRect }
+
+    static func joined(_ lines: [Line]) -> String { lines.map(\.text).joined(separator: "\n") }
+
+    /// Left to right, then down. Vision reads a table column by column, Tesseract row by row.
+    static func byRow(_ lines: [Line]) -> [Line] {
+        var rows: [[Line]] = []
+        for line in lines.sorted(by: { $0.box.midY > $1.box.midY }) {
+            if let first = rows.last?.first, first.box.midY - line.box.midY < first.box.height / 2 {
+                rows[rows.count - 1].append(line)
+            } else {
+                rows.append([line])
+            }
+        }
+        return rows.flatMap { $0.sorted { $0.box.minX < $1.box.minX } }
+    }
+
+    static func lines(_ image: URL, language: String) throws -> [Line] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
@@ -106,7 +294,9 @@ enum Engine {
             request.recognitionLanguages = [language, "en-US"]
         }
         try VNImageRequestHandler(url: image).perform([request])
-        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        return (request.results ?? []).compactMap { found in
+            found.topCandidates(1).first.map { Line(text: $0.string, box: found.boundingBox) }
+        }
     }
 
     private static func runTesseract(_ arguments: [String]) throws -> String {

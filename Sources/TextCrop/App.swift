@@ -11,18 +11,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var hotKey: EventHotKeyRef?
     private var busy = false
     private var last = ""
+    private let note = Note()
     /// Asking Tesseract means starting a process, so ask once per menu opening, not once per menu row.
     private var extra = Engine.tesseractLanguages()
 
     private var language: String {
-        get { UserDefaults.standard.string(forKey: "language") ?? defaultLanguage }
+        get {
+            let saved = UserDefaults.standard.string(forKey: "language") ?? "auto"
+            // Tesseract or its language may have been removed since.
+            return saved.hasPrefix("tess:") && !extra.contains(String(saved.dropFirst(5))) ? "auto" : saved
+        }
         set { UserDefaults.standard.set(newValue, forKey: "language") }
-    }
-
-    /// Vision cannot read Mongolian, so Mongolian systems start on Tesseract when it is there.
-    private var defaultLanguage: String {
-        Locale.preferredLanguages.first?.hasPrefix("mn") == true
-            && extra.contains("mon") ? "tess:mon" : "auto"
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -52,7 +51,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             entry.representedObject = code
             entry.state = code == language ? .on : .off
         }
-        func name(_ code: String) -> String { Locale(identifier: "en").localizedString(forIdentifier: code) ?? code }
+        func name(_ code: String) -> String { Locale(identifier: text("mn", "en")).localizedString(forIdentifier: code) ?? code }
         add(text("Автомат", "Automatic"), "auto")
         languages.addItem(.separator())
         Engine.visionLanguages().forEach { add(name($0), $0) }
@@ -117,6 +116,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             copy(text)
             found = true
         }
+        note.show(found ? "✓ " + last : text("Текст олдсонгүй", "No text found"))
         setIcon(found ? "checkmark.circle.fill" : "xmark.circle")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.setIcon("text.viewfinder") }
     }
@@ -126,10 +126,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if CGRequestScreenCaptureAccess() { return }
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "TextCrop needs Screen Recording permission"
-        alert.informativeText = "Allow TextCrop in System Settings → Privacy & Security → Screen Recording, then reopen it."
-        alert.addButton(withTitle: "Open Settings")
-        alert.addButton(withTitle: "Cancel")
+        alert.messageText = text("TextCrop-д дэлгэц харах зөвшөөрөл хэрэгтэй", "TextCrop needs Screen Recording permission")
+        alert.informativeText = text(
+            "System Settings → Privacy & Security → Screen Recording хэсэгт TextCrop-ийг зөвшөөрөөд, аппыг дахин нээнэ үү.",
+            "Allow TextCrop in System Settings → Privacy & Security → Screen Recording, then reopen it.")
+        alert.addButton(withTitle: text("Тохиргоо нээх", "Open Settings"))
+        alert.addButton(withTitle: text("Болих", "Cancel"))
         if alert.runModal() == .alertFirstButtonReturn {
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
         }
