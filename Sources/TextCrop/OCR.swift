@@ -11,16 +11,26 @@ enum Engine {
 
     /// "auto", a Vision code such as "ru-RU", or "tess:mon".
     static func recognize(_ image: URL, language: String) throws -> String {
-        // A QR code or barcode in the crop wins: its contents are what the user wants.
-        let codes = barcodes(image)
-        if !codes.isEmpty { return codes.joined(separator: "\n") }
+        let codes = barcodes(image), contents = codes.compactMap(\.payloadStringValue)
+        // A crop that is mostly a QR code or barcode is about what the code holds. On a poster it comes after the text.
+        let share = codes.reduce(0) { $0 + $1.boundingBox.width * $1.boundingBox.height }
+        if !contents.isEmpty, share > 0.25 { return contents.joined(separator: "\n") }
+        let text = Result { try words(image, language: language) }
+        if contents.isEmpty { return try text.get() }
+        return ([(try? text.get()) ?? ""] + contents).filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    private static func words(_ image: URL, language: String) throws -> String {
         if language == "tess:mon" { return try mongolian(image, seen: (try? lines(image, language: "auto")) ?? []) }
         if language == "auto" {
             let lines = try lines(image, language: language), seen = joined(lines)
             // Vision has no Mongolian and writes ө as е, ү as у, so Cyrillic gets a second look.
-            guard hasMongolian, hasCyrillic(seen), let read = try? mongolian(image, seen: lines),
-                  isMongolian(read) else { return seen }
-            return read
+            // It also sees a lone Mongolian word as Latin ("Xaax") or as nothing, and is not sure of it.
+            let sure = looksLikeVerb(seen) ? 0 : lines.map(\.confidence).max() ?? 0
+            guard hasMongolian, hasCyrillic(seen) || sure <= 0.5 && !hasOtherLetters(seen),
+                  let read = try? mongolian(image, seen: lines) else { return seen }
+            let better = hasCyrillic(seen) ? isMongolian(read) || sure <= 0.3 && isOnlyCyrillic(read) : isOnlyCyrillic(read)
+            return better ? read : seen
         }
         guard language.hasPrefix("tess:") else { return joined(try lines(image, language: language)) }
         return try tesseract(image, String(language.dropFirst(5)), prepared)
@@ -28,7 +38,19 @@ enum Engine {
 
     private static let hasMongolian = tesseractLanguages().contains("mon")
 
-    static func hasCyrillic(_ text: String) -> Bool { text.range(of: "[а-яёөү]", options: .regularExpression) != nil }
+    static func hasCyrillic(_ text: String) -> Bool { text.range(of: "\\p{Cyrillic}", options: .regularExpression) != nil }
+
+    /// ö, ß, 保 and so on: some other language that Vision does know. It writes Э as €.
+    static func hasOtherLetters(_ text: String) -> Bool { text.unicodeScalars.contains { !$0.isASCII && $0 != "€" } }
+
+    static func isOnlyCyrillic(_ text: String) -> Bool {
+        text.range(of: "^[\\p{Cyrillic}\\d\\s.,:;!?()%₮-]*\\p{Cyrillic}{3}[\\p{Cyrillic}\\d\\s.,:;!?()%₮-]*$", options: .regularExpression) != nil
+    }
+
+    /// "TATAX" or "Xacax": Татах and Хасах in letters that Latin has too. English has no such words but BOTOX.
+    static func looksLikeVerb(_ text: String) -> Bool {
+        text.range(of: "^[aceopxyABCEHKMOPTXY]{3,}[aeoAEO][xX]$", options: .regularExpression) != nil
+    }
 
     /// ө, ү or a common word that Russian and its neighbours do not have.
     static func isMongolian(_ text: String) -> Bool {
@@ -38,6 +60,8 @@ enum Engine {
     /// Tesseract knows ө and ү but garbles English words; Vision is the other way round. Take the best of both.
     static func mongolian(_ image: URL, seen: [Line]) throws -> String {
         let text = try tesseract(image, "mon") { blackOnWhite($0, seen.map(\.box)) ?? prepared($0) }
+        // Nothing around a lone doubtful word says that it is English.
+        if seen.count == 1, !seen[0].text.contains(" "), seen[0].confidence <= 0.5, isOnlyCyrillic(text) { return text }
         // Vision may put a space before an ending: "Zoom -ээр".
         let other = joined(byRow(seen)).replacingOccurrences(of: "(?<=[A-Za-z]) -(?=[а-яөү])", with: "-", options: .regularExpression)
         return fixShortWords(merge(text, latinFrom: other))
@@ -122,10 +146,10 @@ enum Engine {
         return try runTesseract([clean.path, "-", "-l", withEnglish(code)])
     }
 
-    static func barcodes(_ image: URL) -> [String] {
+    static func barcodes(_ image: URL) -> [VNBarcodeObservation] {
         let request = VNDetectBarcodesRequest()
         try? VNImageRequestHandler(url: image).perform([request])
-        return (request.results ?? []).compactMap { $0.payloadStringValue }
+        return request.results ?? []
     }
 
     /// Tesseract reads small text and light-on-dark text badly: a crop under 300 pixels tall is tripled,
@@ -238,7 +262,9 @@ enum Engine {
         let words = [("(?<![A-Za-z/.-])Hb", "нь"), ("(?<![A-Za-z/.-])yy", "уу"), ("(?<![A-Za-z/.-])pyy", "руу"),
                      ("(?<=-)aap", "аар"), ("(?<=-)ooc", "оос"), ("(?<=-)aac", "аас"),
                      ("(?<=[Оо]б|[Сс]уб)ь(?=ект)", "ъ"), ("(?<=уул|улз|яв)ья", "ъя"),
-                     ("(?<=\\d,\\d{3})[TТFҒ₸]", "₮"), ("(?<=\\d )cap", "сар")]
+                     ("(?<=\\d,\\d{3})[TТFҒ₸₽]", "₮"),
+                     // 25,0007: no amount has four digits at the end.
+                     ("(?<=[1-9]\\d{0,2}(,\\d{3}){0,3},\\d00)7(?!\\d)", "₮"), ("(?<=\\d )cap", "сар")]
         return text.components(separatedBy: "\n").map { line in
             guard hasCyrillic(line) else { return line }
             return words.reduce(line) {
@@ -267,7 +293,7 @@ enum Engine {
     }
 
     /// A line of text that Vision found; the box is in fractions of the picture, from the bottom left.
-    struct Line { let text: String, box: CGRect }
+    struct Line { let text: String, box: CGRect; var confidence: Float = 1 }
 
     static func joined(_ lines: [Line]) -> String { lines.map(\.text).joined(separator: "\n") }
 
@@ -295,7 +321,7 @@ enum Engine {
         }
         try VNImageRequestHandler(url: image).perform([request])
         return (request.results ?? []).compactMap { found in
-            found.topCandidates(1).first.map { Line(text: $0.string, box: found.boundingBox) }
+            found.topCandidates(1).first.map { Line(text: $0.string, box: found.boundingBox, confidence: $0.confidence) }
         }
     }
 

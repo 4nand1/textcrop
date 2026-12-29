@@ -33,6 +33,21 @@ func renderMixed(to url: URL) {
     try! bitmap.representation(using: .png, properties: [:])!.write(to: url)
 }
 
+/// A line of text with a small QR code beside it.
+func renderPoster(_ code: NSBitmapImageRep, to url: URL) {
+    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 700, pixelsHigh: 260, bitsPerSample: 8,
+                                  samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                  colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+    NSColor.white.setFill()
+    NSRect(x: 0, y: 0, width: 700, height: 260).fill()
+    ("Scan for tickets" as NSString).draw(at: NSPoint(x: 24, y: 120), withAttributes: [
+        .font: NSFont.systemFont(ofSize: 26), .foregroundColor: NSColor.black,
+    ])
+    code.draw(in: NSRect(x: 500, y: 50, width: 160, height: 160))
+    try! bitmap.representation(using: .png, properties: [:])!.write(to: url)
+}
+
 func selftest() {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("textcrop-selftest.png")
     defer { try? FileManager.default.removeItem(at: file) }
@@ -61,6 +76,12 @@ func selftest() {
         expect("Дүү маань Photoshop дээр зургаа засаж байна.", "auto", size: 26, height: 60)
         expect("Энэ файл дээр Excel байна.", "auto", size: 26, height: 60)
         expect("Үйлчлүүлэгчийн гомдлыг хүлээн авлаа.", "tess:mon", size: 26, height: 60, color: .systemBlue)
+        // One word on a button: Vision reads it as Latin or not at all.
+        for word in ["Үнэ", "Хаах", "Хасах", "Төгрөг", "НЭМЭХ", "ҮНЭГҮЙ ТАТАХ"] {
+            expect(word, "auto", size: 26, height: 60)
+            expect(word, "auto", size: 26, height: 60, color: .systemBlue)
+        }
+        expect("Үнэ нь 1,250,000₮ болсон", "auto", size: 26, height: 60)
         renderMixed(to: file)
         let mixed = (try? Engine.recognize(file, language: "auto")) ?? "<error>"
         let missing = ["Нүүр хуудас", "Бүртгүүлэх", "Өглөө Zoom-ээр орно"].filter { !mixed.contains($0) }
@@ -77,6 +98,11 @@ func selftest() {
     let scanned = (try? Engine.recognize(file, language: "auto")) ?? "<error>"
     print(scanned == code ? "PASS qr code" : "FAIL qr code: \(scanned)")
     if scanned != code { failed = true }
+    renderPoster(NSBitmapImageRep(ciImage: qr), to: file)
+    let poster = (try? Engine.recognize(file, language: "auto")) ?? "<error>"
+    print(poster == "Scan for tickets\n" + code ? "PASS poster with a qr code" : "FAIL poster with a qr code: \(poster)")
+    if poster != "Scan for tickets\n" + code { failed = true }
+    for word in ["COPY", "BYE", "TAXI", "Größe", "ВХОД", "Меню"] { expect(word, "auto", size: 26, height: 60) }
     let parsed = Engine.parseLanguages("List of available languages in \"/x/\" (3):\neng\nmon\nosd\n")
     print(parsed == ["eng", "mon"] ? "PASS language list" : "FAIL language list: \(parsed)")
     for (input, wanted) in [
@@ -87,6 +113,7 @@ func selftest() {
         ("Slack-aap явуул, Chrome-ooc ав", "Slack-аар явуул, Chrome-оос ав"),
         ("Огноо dd/mm/yy, файл song.aac", "Огноо dd/mm/yy, файл song.aac"),
         ("Багц 25,000F, 3 cap", "Багц 25,000₮, 3 сар"),
+        ("Нийт 1,250,0007, пи 3,1417", "Нийт 1,250,000₮, пи 3,1417"),
         ("Обьектын зургийг явуулья, уулзья. Харья, обьём", "Объектын зургийг явуулъя, уулзъя. Харья, обьём"),
     ] {
         let got = Engine.fixShortWords(input)

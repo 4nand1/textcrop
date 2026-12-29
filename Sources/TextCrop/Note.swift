@@ -38,7 +38,7 @@ final class Note {
                 y: max(screen.minY + 8, min(pointer.y - size.height - 12, screen.maxY - size.height - 8)))
     }
 
-    func show(_ text: String) {
+    func show(_ text: String, seconds: Double = 1.5) {
         fill(text)
         let pointer = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { NSMouseInRect(pointer, $0.frame, false) }) ?? .main else { return }
@@ -47,6 +47,6 @@ final class Note {
         hide?.cancel()
         let work = DispatchWorkItem { [panel] in panel.orderOut(nil) }
         hide = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 }

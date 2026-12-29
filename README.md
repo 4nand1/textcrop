@@ -13,6 +13,7 @@ Press **⇧⌘2**, drag a box around anything on screen, and the text is in your
 - ~30 languages out of the box through Apple Vision (English, Russian, Chinese, Japanese, Korean, Arabic, Thai, Vietnamese and more)
 - 100+ more through optional Tesseract, including **Mongolian**, which Apple Vision cannot read
 - With Tesseract installed, **Automatic** recognises Mongolian by itself, keeps the English words in it, and reads dark menus, coloured buttons and tables
+- Reads QR codes and barcodes too
 - Shows what it copied next to the pointer
 - macOS 13+
 
@@ -22,7 +23,7 @@ Built for Apple silicon and Intel. Not yet tested on an Intel Mac.
 
 1. Download `TextCrop.zip` from [Releases](../../releases), unzip, move `TextCrop.app` to Applications.
 2. The app is not notarized. After the first launch attempt open **System Settings → Privacy & Security** and click **Open Anyway**.
-3. The first capture asks for **Screen Recording** permission. Allow it and reopen the app.
+3. The first capture asks for **Screen Recording** permission. Allow it and reopen the app. After an update macOS may ask again: remove TextCrop from that list with the − button and add it again.
 
 Or build it yourself: `./build.sh`
 

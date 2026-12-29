@@ -101,15 +101,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             try? shot.run()
             shot.waitUntilExit()
             // No file means the user pressed Escape.
-            let text = FileManager.default.fileExists(atPath: file.path)
-                ? Result { try Engine.recognize(file, language: language) } : nil
-            DispatchQueue.main.async { self.finish(text) }
+            guard FileManager.default.fileExists(atPath: file.path) else {
+                DispatchQueue.main.async { self.busy = false }
+                return
+            }
+            // A full page takes seconds; a small crop is done before this would show.
+            let wait = DispatchWorkItem { self.note.show(text("Уншиж байна…", "Reading…"), seconds: 60) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: wait)
+            let result = Result { try Engine.recognize(file, language: language) }
+            DispatchQueue.main.async {
+                wait.cancel()
+                self.finish(result)
+            }
         }
     }
 
-    private func finish(_ result: Result<String, Error>?) {
+    private func finish(_ result: Result<String, Error>) {
         busy = false
-        guard let result else { return }
         var found = false
         if case .success(let text) = result, !text.isEmpty {
             last = text
@@ -128,8 +136,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let alert = NSAlert()
         alert.messageText = text("TextCrop-д дэлгэц харах зөвшөөрөл хэрэгтэй", "TextCrop needs Screen Recording permission")
         alert.informativeText = text(
-            "System Settings → Privacy & Security → Screen Recording хэсэгт TextCrop-ийг зөвшөөрөөд, аппыг дахин нээнэ үү.",
-            "Allow TextCrop in System Settings → Privacy & Security → Screen Recording, then reopen it.")
+            "System Settings → Privacy & Security → Screen Recording хэсэгт TextCrop-ийг зөвшөөрөөд, аппыг дахин нээнэ үү. Аль хэдийн асаалттай бол (шинэчилсний дараа ингэдэг) «−» товчоор хасаад дахин нэмнэ үү.",
+            "Allow TextCrop in System Settings → Privacy & Security → Screen Recording, then reopen it. If it is already on, as happens after an update, remove it with the − button and add it again.")
         alert.addButton(withTitle: text("Тохиргоо нээх", "Open Settings"))
         alert.addButton(withTitle: text("Болих", "Cancel"))
         if alert.runModal() == .alertFirstButtonReturn {
