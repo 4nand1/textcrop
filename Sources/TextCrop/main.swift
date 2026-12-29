@@ -102,7 +102,7 @@ func selftest() {
     let poster = (try? Engine.recognize(file, language: "auto")) ?? "<error>"
     print(poster == "Scan for tickets\n" + code ? "PASS poster with a qr code" : "FAIL poster with a qr code: \(poster)")
     if poster != "Scan for tickets\n" + code { failed = true }
-    for word in ["COPY", "BYE", "TAXI", "Größe", "ВХОД", "Меню"] { expect(word, "auto", size: 26, height: 60) }
+    for word in ["COPY", "BYE", "TAXI", "CAPEX", "BOTOX", "Größe", "ВХОД", "Меню"] { expect(word, "auto", size: 26, height: 60) }
     let parsed = Engine.parseLanguages("List of available languages in \"/x/\" (3):\neng\nmon\nosd\n")
     print(parsed == ["eng", "mon"] ? "PASS language list" : "FAIL language list: \(parsed)")
     for (input, wanted) in [

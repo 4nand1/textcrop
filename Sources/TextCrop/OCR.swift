@@ -15,9 +15,12 @@ enum Engine {
         // A crop that is mostly a QR code or barcode is about what the code holds. On a poster it comes after the text.
         let share = codes.reduce(0) { $0 + $1.boundingBox.width * $1.boundingBox.height }
         if !contents.isEmpty, share > 0.25 { return contents.joined(separator: "\n") }
-        let text = Result { try words(image, language: language) }
-        if contents.isEmpty { return try text.get() }
-        return ([(try? text.get()) ?? ""] + contents).filter { !$0.isEmpty }.joined(separator: "\n")
+        if contents.isEmpty { return try words(image, language: language) }
+        // The squares of a code would be read as letters, and the number under a barcode is what it holds.
+        guard let rest = covered(image, codes.map(\.boundingBox)) else { return contents.joined(separator: "\n") }
+        defer { try? FileManager.default.removeItem(at: rest) }
+        let text = ((try? words(rest, language: language)) ?? "").components(separatedBy: "\n").filter { !contents.contains($0) }
+        return (text + contents).joined(separator: "\n").trimmingCharacters(in: .newlines)
     }
 
     private static func words(_ image: URL, language: String) throws -> String {
@@ -27,7 +30,7 @@ enum Engine {
             // Vision has no Mongolian and writes ө as е, ү as у, so Cyrillic gets a second look.
             // It also sees a lone Mongolian word as Latin ("Xaax") or as nothing, and is not sure of it.
             let sure = looksLikeVerb(seen) ? 0 : lines.map(\.confidence).max() ?? 0
-            guard hasMongolian, hasCyrillic(seen) || sure <= 0.5 && !hasOtherLetters(seen),
+            guard hasMongolian, hasCyrillic(seen) || sure <= (isAllTwins(seen) ? 0.3 : 0.5) && !hasOtherLetters(seen),
                   let read = try? mongolian(image, seen: lines) else { return seen }
             let better = hasCyrillic(seen) ? isMongolian(read) || sure <= 0.3 && isOnlyCyrillic(read) : isOnlyCyrillic(read)
             return better ? read : seen
@@ -47,9 +50,12 @@ enum Engine {
         text.range(of: "^[\\p{Cyrillic}\\d\\s.,:;!?()%₮-]*\\p{Cyrillic}{3}[\\p{Cyrillic}\\d\\s.,:;!?()%₮-]*$", options: .regularExpression) != nil
     }
 
-    /// "TATAX" or "Xacax": Татах and Хасах in letters that Latin has too. English has no such words but BOTOX.
+    /// "CAPEX" or "Xaax": could be either alphabet.
+    static func isAllTwins(_ text: String) -> Bool { text.range(of: "^[aceopxyABCEHKMOPTXY]+$", options: .regularExpression) != nil }
+
+    /// "TATAX" or "Xacax": Татах and Хасах in letters that Latin has too. Only with а, or CAPEX and BOTOX would match.
     static func looksLikeVerb(_ text: String) -> Bool {
-        text.range(of: "^[aceopxyABCEHKMOPTXY]{3,}[aeoAEO][xX]$", options: .regularExpression) != nil
+        text.range(of: "^(?=.{5})[cpxBCHKMPTX]*[aA][acpxABCHKMPTX]*[aA][xX]$", options: .regularExpression) != nil
     }
 
     /// ө, ү or a common word that Russian and its neighbours do not have.
@@ -172,6 +178,20 @@ enum Engine {
             context.fill(whole)
         }
         return save(context) ?? image
+    }
+
+    /// The picture with white boxes over the given places (in fractions, from the bottom left).
+    private static func covered(_ image: URL, _ boxes: [CGRect]) -> URL? {
+        guard let source = CGImageSourceCreateWithURL(image as CFURL, nil),
+              let picture = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let context = CGContext(data: nil, width: picture.width, height: picture.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: picture.width, height: picture.height))
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.scaleBy(x: CGFloat(picture.width), y: CGFloat(picture.height))
+        boxes.forEach { context.fill($0) }
+        return save(context)
     }
 
     private static func save(_ context: CGContext) -> URL? {
