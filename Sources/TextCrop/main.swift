@@ -1,16 +1,16 @@
 import AppKit
 import CoreImage
 
-/// Black text on white, drawn offscreen.
-func render(_ text: String, to url: URL, size: CGFloat = 30, height: Int = 90) {
+/// Black text on white, or light text on near-black, drawn offscreen.
+func render(_ text: String, to url: URL, size: CGFloat = 30, height: Int = 90, dark: Bool = false) {
     let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 900, pixelsHigh: height, bitsPerSample: 8,
                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-    NSColor.white.setFill()
+    (dark ? NSColor(white: 0.12, alpha: 1) : .white).setFill()
     NSRect(x: 0, y: 0, width: 900, height: height).fill()
     (text as NSString).draw(at: NSPoint(x: 16, y: CGFloat(height) / 2 - size * 0.6), withAttributes: [
-        .font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.black,
+        .font: NSFont.systemFont(ofSize: size), .foregroundColor: dark ? NSColor(white: 0.88, alpha: 1) : NSColor.black,
     ])
     try! bitmap.representation(using: .png, properties: [:])!.write(to: url)
 }
@@ -19,8 +19,8 @@ func selftest() {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("textcrop-selftest.png")
     defer { try? FileManager.default.removeItem(at: file) }
     var failed = false
-    func expect(_ text: String, _ language: String, size: CGFloat = 30, height: Int = 90) {
-        render(text, to: file, size: size, height: height)
+    func expect(_ text: String, _ language: String, size: CGFloat = 30, height: Int = 90, dark: Bool = false) {
+        render(text, to: file, size: size, height: height, dark: dark)
         let got = (try? Engine.recognize(file, language: language)) ?? "<error>"
         print(got == text ? "PASS \(language): \(got)" : "FAIL \(language): \(got) != \(text)")
         if got != text { failed = true }
@@ -35,6 +35,10 @@ func selftest() {
     if Engine.tesseractLanguages().contains("mon") {
         expect("Өнөөдөр Үүрээр Өвөр Монгол руу явна.", "tess:mon")
         expect("Өнөөдөр Үүрээр Өвөр Монгол руу явна.", "tess:mon", size: 12, height: 30)
+        // Dark mode, at Retina size and in a crop too tall to be enlarged.
+        expect("Үүнийг хэрхэн хийхийг надад зааж өгөөч.", "tess:mon", size: 26, height: 60, dark: true)
+        expect("Үүнийг хэрхэн хийхийг надад зааж өгөөч.", "tess:mon", size: 26, height: 400, dark: true)
+        expect("Энэ app нь Windows болон Mac дээр ажиллана.", "tess:mon", size: 26, height: 60)
     } else {
         print("SKIP tess:mon (Tesseract Mongolian data not installed)")
     }
@@ -48,6 +52,18 @@ func selftest() {
     if scanned != code { failed = true }
     let parsed = Engine.parseLanguages("List of available languages in \"/x/\" (3):\neng\nmon\nosd\n")
     print(parsed == ["eng", "mon"] ? "PASS language list" : "FAIL language list: \(parsed)")
+    for (input, wanted) in [
+        ("Энэ app Hb Mac дээр", "Энэ app нь Mac дээр"),
+        ("Шинэ iPhone авах yy?", "Шинэ iPhone авах уу?"),
+        ("Google Drive pyy хуул", "Google Drive руу хуул"),
+        ("Slack-aap, Chrome-ooc, Mac-aac", "Slack-aap, Chrome-ooc, Mac-aac"),  // no Cyrillic: English stays
+        ("Slack-aap явуул, Chrome-ooc ав", "Slack-аар явуул, Chrome-оос ав"),
+        ("Огноо dd/mm/yy, файл song.aac", "Огноо dd/mm/yy, файл song.aac"),
+    ] {
+        let got = Engine.fixShortWords(input)
+        print(got == wanted ? "PASS short words: \(got)" : "FAIL short words: \(got) != \(wanted)")
+        if got != wanted { failed = true }
+    }
     exit(failed || parsed != ["eng", "mon"] ? 1 : 0)
 }
 
